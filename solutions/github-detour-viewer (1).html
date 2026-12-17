@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Detour Viewer</title>
+<style>
+:root{--bg:#07090c;--panel:rgba(28,31,36,.72);--line:rgba(255,255,255,.1);--fg:#e6edf3;--dim:#8b949e;--em:#10b981}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+#app-header{position:relative;z-index:10;margin:12px;padding:12px;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row+.row{margin-top:8px}
+h1{font-size:15px;margin:0 12px 0 0;color:var(--em);letter-spacing:.05em}
+input,select{background:rgba(0,0,0,.45);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;min-width:0}
+input:focus,select:focus{outline:none;border-color:var(--em)}
+#ghUrl{flex:1 1 320px}
+.raw input{flex:1 1 110px}
+button{background:rgba(16,185,129,.12);color:var(--em);border:1px solid rgba(16,185,129,.5);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+button:hover{background:rgba(16,185,129,.25)}
+button:disabled{opacity:.4;cursor:default}
+#panels{display:grid;grid-template-columns:1fr 1.4fr;gap:8px;margin-top:8px}
+.box{background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.box b{color:var(--dim);font-weight:600;display:block;margin-bottom:4px}
+#scr div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#scr .done{color:var(--em)}
+#log{height:110px;overflow:auto}
+#log .e{color:#f87171}#log .w{color:#fbbf24}#log .o{color:var(--em)}
+#viewer-wrapper{position:relative;z-index:5;margin:0 12px 12px;height:calc(100vh - 330px);min-height:320px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fff}
+#frame{width:100%;height:100%;border:0;background:#fff;display:block}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#555;background:rgba(10,12,15,.85);font-size:14px;text-align:center;padding:20px;pointer-events:none}
+#slim{display:none;font-size:12px;color:var(--dim);align-items:center;gap:8px;flex:1;min-width:0}
+#slimText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* fullscreen */
+body.is-fullscreen #viewer-wrapper{position:fixed;inset:0;width:100vw;height:100vh;margin:0;border:0;border-radius:0;z-index:5}
+body.is-fullscreen #app-header{position:fixed;top:0;left:0;right:0;margin:0;border-radius:0;border-width:0 0 1px;background:rgba(15,17,20,.6);z-index:2147483647}
+body.is-fullscreen #panels,body.is-fullscreen #ghRow,body.is-fullscreen #rawRow,body.is-fullscreen h1{display:none}
+body.is-fullscreen.bar-min #app-header{padding:4px 10px}
+body.is-fullscreen.bar-min #urlRow{display:none}
+body.is-fullscreen.bar-min #slim{display:flex}
+@media(max-width:720px){#panels{grid-template-columns:1fr}#viewer-wrapper{height:calc(100vh - 420px)}}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<header id="app-header">
+  <div class="row" id="urlRow">
+    <h1>⟲ DETOUR VIEWER</h1>
+    <button id="btnBack" disabled>← 戻る</button>
+    <button id="btnFull">全画面</button>
+    <button id="btnMin">バー最小化</button>
+  </div>
+  <div class="row" id="ghRow">
+    <input id="ghUrl" placeholder="https://{user}.github.io/{repo}/{file}  または  https://{user}.github.io/{folder}/{file}">
+    <button id="btnPages">Pages URLで実行</button>
+  </div>
+  <div class="row raw" id="rawRow">
+    <input id="user" placeholder="user"><input id="repo" placeholder="repo"><input id="branch" placeholder="branch" value="main"><input id="file" placeholder="file (index.html)" value="index.html">
+    <button id="btnRaw">raw指定で実行</button>
+  </div>
+  <div class="row" id="slimRow" style="display:contents"><div id="slim"><button id="btnBack2">←</button><span id="slimText">-</span><button id="btnExp">展開</button><button id="btnExit">全画面解除</button></div></div>
+  <div id="panels">
+    <div class="box" id="scr"><b>SCRAMBLE MONITOR</b><div id="scrLines"></div></div>
+    <div class="box"><b>SYSTEM LOG</b><div id="log"></div></div>
+  </div>
+</header>
+
+<main id="viewer-wrapper">
+  <iframe id="frame" sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals allow-popups allow-same-origin" allow="autoplay; fullscreen"></iframe>
+  <div id="empty">URLまたはraw指定を入力して実行してください</div>
+</main>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let isProcessing=false;
+
+/* ---------- Matrix background ---------- */
+(function(){
+  const c=$('bg'),x=c.getContext('2d');let cols=[],fs=16;
+  const chars='01ABCDEF0123456789';
+  function size(){c.width=innerWidth;c.height=innerHeight;cols=Array.from({length:Math.ceil(c.width/fs)},()=>Math.random()*c.height/fs)}
+  addEventListener('resize',size);size();
+  let last=0;
+  function draw(t){
+    const fast=isProcessing, iv=fast?30:70;
+    if(t-last>=iv){
+      last=t;
+      x.fillStyle=fast?'rgba(7,9,12,.12)':'rgba(7,9,12,.07)';x.fillRect(0,0,c.width,c.height);
+      x.font=fs+'px monospace';
+      const density=fast?1:.45;
+      for(let i=0;i<cols.length;i++){
+        if(Math.random()>density)continue;
+        const ch=chars[Math.random()*chars.length|0];
+        x.fillStyle=Math.random()<.04?'#d1fae5':(fast?'#34d399':'#10b981');
+        x.globalAlpha=fast?.9:.55;
+        x.fillText(ch,i*fs,cols[i]*fs);x.globalAlpha=1;
+        cols[i]+=fast?(1+Math.random()*2):1;
+        if(cols[i]*fs>c.height&&Math.random()>(fast?.9:.975))cols[i]=0;
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})();
+
+/* ---------- Log & scramble monitor ---------- */
+function log(msg,cls){const d=document.createElement('div');if(cls)d.className=cls;d.textContent='['+new Date().toLocaleTimeString()+'] '+msg;$('log').appendChild(d);$('log').scrollTop=1e9;$('slimText').textContent=msg}
+const SYM='!<>-_\\/[]{}=+*^?#ｱｲｳｴｵ0123456789ABCDEF';
+function scramble(label){
+  return new Promise(res=>{
+    const line=document.createElement('div');$('scrLines').appendChild(line);
+    while($('scrLines').children.length>7)$('scrLines').removeChild($('scrLines').firstChild);
+    let f=0;const total=label.length,steps=total+10;
+    const id=setInterval(()=>{
+      let s='';
+      for(let i=0;i<total;i++)s+=(i<f-4)?label[i]:(label[i]===' '?' ':SYM[Math.random()*SYM.length|0]);
+      line.textContent=s;
+      if(++f>steps){clearInterval(id);line.textContent=label;line.className='done';res()}
+    },18);
+  });
+}
+
+/* ---------- Detour pipeline ---------- */
+const WORKER_SRC=`self.onmessage=e=>{try{const b=atob(e.data.b64),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);self.postMessage({id:e.data.id,text:new TextDecoder('utf-8').decode(u)})}catch(err){self.postMessage({id:e.data.id,error:String(err)})}}`;
+let worker=null,wid=0;const wpend={};
+function getWorker(){
+  if(worker)return worker;
+  const url=URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'}));
+  worker=new Worker(url);
+  worker.onmessage=e=>{const p=wpend[e.data.id];if(!p)return;delete wpend[e.data.id];e.data.error?p.rej(new Error(e.data.error)):p.res(e.data.text)};
+  return worker;
+}
+function workerDecode(b64){return new Promise((res,rej)=>{const id=++wid;wpend[id]={res,rej};getWorker().postMessage({id,b64})})}
+function toB64(buf){
+  const u=new Uint8Array(buf),CH=0x8000;let s='';
+  for(let i=0;i<u.length;i+=CH)s+=String.fromCharCode.apply(null,u.subarray(i,i+CH));
+  return btoa(s);
+}
+async function fetchTimeout(url,ms,opt){
+  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);
+  try{return await fetch(url,Object.assign({signal:ac.signal},opt||{}))}finally{clearTimeout(t)}
+}
+// text via detour: fetch -> ArrayBuffer -> base64 -> worker decode
+async function detourText(url,label,opt){
+  await scramble('FETCH   '+(label||url).slice(-34));
+  const r=await fetchTimeout(url,20000,opt);
+  if(!r.ok){const e=new Error('HTTP '+r.status+' '+url);e.status=r.status;throw e}
+  const buf=await r.arrayBuffer();
+  await scramble('ENCODE  base64 '+buf.byteLength+'B');
+  const b64=toB64(buf);
+  await scramble('DECODE  worker/utf-8');
+  return workerDecode(b64);
+}
+
+/* ---------- Context & URL helpers ---------- */
+const rawUrl=(c,p)=>`https://raw.githubusercontent.com/${c.user}/${c.repo}/refs/heads/${c.branch}/${p}`;
+const blobRaw=(c,p)=>`https://github.com/${c.user}/${c.repo}/blob/${c.branch}/${p}?raw=true`;
+function resolvePath(base,rel){
+  rel=rel.split('#')[0].split('?')[0];
+  const parts=(rel.startsWith('/')?'':base.replace(/[^/]*$/,'')+rel).split('/');
+  const out=[];for(const s of parts){if(s===''||s==='.')continue;if(s==='..')out.pop();else out.push(decodeURIComponent(s))}
+  return out.join('/');
+}
+const isAbs=u=>/^([a-z][a-z0-9+.-]*:|\/\/|#|data:|javascript:)/i.test(u.trim());
+const encPath=p=>p.split('/').map(encodeURIComponent).join('/');
+
+/* ---------- Early interceptor injected at top of sandbox ---------- */
+function buildInterceptor(ctx,basePath){
+  const cfg=JSON.stringify({u:ctx.user,r:ctx.repo,b:ctx.branch,base:basePath});
+  return `<script>(function(){
+var C=${cfg};
+function enc(p){return p.split('/').map(encodeURIComponent).join('/')}
+function res(rel){var parts=((rel.charAt(0)=='/')?'':C.base.replace(/[^\\/]*$/,'')+rel).split('/'),o=[];for(var i=0;i<parts.length;i++){var s=parts[i];if(s===''||s==='.')continue;if(s==='..')o.pop();else o.push(s)}return o.join('/')}
+function rel(u){return typeof u==='string'&&u&&!/^([a-z][a-z0-9+.-]*:|\\/\\/|#|data:|javascript:)/i.test(u.trim())}
+function raw(u){var p=res(u.split('#')[0].split('?')[0]);return 'https://raw.githubusercontent.com/'+C.u+'/'+C.r+'/refs/heads/'+C.b+'/'+enc(p)}
+function fix(u){u=String(u);return rel(u)?raw(u):u}
+function nav(u){u=String(u);try{window.parent.postMessage({type:'detour-nav',url:u,base:C.base},'*')}catch(e){}}
+// Audio
+var OA=window.Audio;window.Audio=function(s){var a=new OA();if(s!==undefined)a.src=fix(s);return a};window.Audio.prototype=OA.prototype;
+var d=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'src');
+if(d&&d.set)Object.defineProperty(HTMLMediaElement.prototype,'src',{get:d.get,set:function(v){d.set.call(this,fix(v))},configurable:true});
+var SA=Element.prototype.setAttribute;
+Element.prototype.setAttribute=function(n,v){if(String(n).toLowerCase()==='src'&&/^(AUDIO|SOURCE|VIDEO)$/.test(this.tagName))v=fix(v);return SA.call(this,n,v)};
+var OF=window.fetch;window.fetch=function(i,o){try{if(typeof i==='string')i=fix(i);else if(i&&i.url&&rel(i.url)&&!/^https?:/.test(i.url))i=new Request(raw(i.url),i)}catch(e){}return OF.call(this,i,o)};
+var XO=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=[].slice.call(arguments);a[1]=fix(u);return XO.apply(this,a)};
+// Navigation hooks
+window.open=function(u){if(u)nav(u);return null};
+try{history.pushState=function(s,t,u){if(u)nav(u)};history.replaceState=function(s,t,u){if(u)nav(u)}}catch(e){}
+window.__nav=nav;
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');if(!h||h.charAt(0)==='#'||/^javascript:/i.test(h))return;e.preventDefault();e.stopPropagation();nav(a.href&&/^https?:/i.test(h)?h:h)},true);
+document.addEventListener('submit',function(e){var f=e.target;if(f&&f.tagName==='FORM'&&(f.method||'get').toLowerCase()==='get'&&f.getAttribute('action')){e.preventDefault();nav(f.getAttribute('action'))}},true);
+})();<\/script>`;
+}
+
+/* ---------- Rewrite JS navigation ---------- */
+function rewriteNav(code){
+  return code
+    .replace(/\b(?:window\.|document\.|top\.|parent\.|self\.)?location\.href\s*=(?!=)\s*([^;\n}]+)/g,'window.__nav($1)')
+    .replace(/\b(?:window\.|document\.|top\.|parent\.|self\.)?location\s*=(?!=)\s*([^;\n}]+)/g,'window.__nav($1)')
+    .replace(/\b(?:window\.|document\.)?location\.(?:assign|replace)\s*\(/g,'window.__nav(');
+}
+function rewriteInlineAttr(v){return rewriteNav(v)}
+
+/* ---------- Page assembler ---------- */
+async function buildPage(html,ctx,path,depth){
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  const base=path;
+  doc.querySelectorAll('base').forEach(b=>b.remove());
+  // target
+  doc.querySelectorAll('[target]').forEach(e=>e.removeAttribute('target'));
+  // CSS
+  const links=[...doc.querySelectorAll('link[rel~="stylesheet"][href]')];
+  for(const l of links){
+    const h=l.getAttribute('href');if(isAbs(h)&&!/^https?:/i.test(h))continue;
+    try{
+      let url,cssPath=null;
+      if(isAbs(h)){url=h}else{cssPath=resolvePath(base,h);url=rawUrl(ctx,encPath(cssPath))}
+      let css=await detourText(url,'CSS '+(cssPath||h));
+      css=cssUrls(css,ctx,cssPath||base);
+      const s=doc.createElement('style');s.textContent=css;l.replaceWith(s);
+      log('CSS inline: '+(cssPath||h),'o');
+    }catch(e){log('CSS失敗: '+h+' ('+e.message+')','w')}
+  }
+  doc.querySelectorAll('style').forEach(s=>{s.textContent=cssUrls(s.textContent,ctx,base)});
+  // JS
+  const scripts=[...doc.querySelectorAll('script')];
+  for(const s of scripts){
+    const src=s.getAttribute('src');
+    if(src){
+      if(isAbs(src)&&!/^https?:/i.test(src))continue;
+      if(/^https?:|^\/\//.test(src)){continue} // external CDN left as is
+      try{
+        const jp=resolvePath(base,src);
+        let code=await detourText(rawUrl(ctx,encPath(jp)),'JS '+jp);
+        code=rewriteNav(code);
+        const bu=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));blobUrls.push(bu);
+        s.setAttribute('src',bu);log('JS blob: '+jp,'o');
+      }catch(e){log('JS失敗: '+src+' ('+e.message+')','w')}
+    }else if(!s.type||/javascript|module/i.test(s.type)){
+      s.textContent=rewriteNav(s.textContent);
+    }
+  }
+  // images
+  doc.querySelectorAll('img[src]').forEach(i=>{
+    const v=i.getAttribute('src');if(isAbs(v))return;
+    i.setAttribute('src',blobRaw(ctx,encPath(resolvePath(base,v))));
+  });
+  doc.querySelectorAll('img[srcset]').forEach(i=>i.removeAttribute('srcset'));
+  // audio / video
+  doc.querySelectorAll('audio[src],audio source[src],video[src],video source[src]').forEach(a=>{
+    const v=a.getAttribute('src');if(isAbs(v))return;
+    a.setAttribute('src',rawUrl(ctx,encPath(resolvePath(base,v))));
+  });
+  // inline event attrs
+  doc.querySelectorAll('*').forEach(el=>{
+    for(const at of [...el.attributes]){
+      if(/^on/i.test(at.name)&&/location|history\./.test(at.value))el.setAttribute(at.name,rewriteInlineAttr(at.value));
+    }
+  });
+  // inject interceptor
+  const head=doc.head||doc.documentElement;
+  const tmp=doc.createElement('div');tmp.innerHTML=buildInterceptor(ctx,base);
+  const sc=doc.createElement('script');sc.textContent=tmp.firstChild.textContent;
+  head.insertBefore(sc,head.firstChild);
+  return '<!DOCTYPE html>\n'+doc.documentElement.outerHTML;
+}
+function cssUrls(css,ctx,cssPath){
+  return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g,(m,q,u)=>{
+    if(isAbs(u))return m;
+    return `url("${blobRaw(ctx,encPath(resolvePath(cssPath,u)))}")`;
+  });
+}
+
+/* ---------- Viewer state / history ---------- */
+const blobUrls=[];
+let history_=[],cur=null;
+function updBack(){$('btnBack').disabled=$('btnBack2').disabled=history_.length<2}
+
+async function renderHtmlText(html,ctx,path,label){
+  const page=await buildPage(html,ctx,path,0);
+  await scramble('RENDER  blob -> iframe');
+  const bu=URL.createObjectURL(new Blob([page],{type:'text/html'}));
+  blobUrls.push(bu);
+  $('frame').src=bu;$('empty').style.display='none';
+  while(blobUrls.length>12)URL.revokeObjectURL(blobUrls.shift());
+}
+
+async function loadGithub(ctx,path,opts){
+  opts=opts||{};
+  setProc(true);
+  try{
+    log('LOAD '+ctx.user+'/'+ctx.repo+'@'+ctx.branch+' : '+path);
+    let html;
+    try{html=await detourText(rawUrl(ctx,encPath(path)),path)}
+    catch(e){
+      if(!opts.noBranchFallback&&ctx.branch==='main'){
+        log('main失敗 → master を試行','w');
+        const c2=Object.assign({},ctx,{branch:'master'});
+        html=await detourText(rawUrl(c2,encPath(path)),path);ctx=c2;$('branch').value='master';
+      }else throw e;
+    }
+    await renderHtmlText(html,ctx,path);
+    cur={kind:'gh',ctx,path};
+    if(!opts.fromHistory)history_.push(cur);
+    updBack();log('完了: '+path,'o');
+    return true;
+  }catch(e){log('失敗: '+e.message,'e');return false}
+  finally{setProc(false)}
+}
+
+function setProc(v){isProcessing=v;$('btnRaw').disabled=$('btnPages').disabled=v}
+
+/* ---------- External site via CORS proxy rotation ---------- */
+const PROXIES=[
+  {n:'Direct Fetch',f:async u=>{const r=await fetchTimeout(u,8000);if(!r.ok)throw new Error(r.status);return r.text()}},
+  {n:'CodeTabs',f:async u=>{const r=await fetchTimeout('https://api.codetabs.com/v1/proxy/?quest='+encodeURIComponent(u),10000);if(!r.ok)throw new Error(r.status);return r.text()}},
+  {n:'AllOrigins JSON',f:async u=>{const r=await fetchTimeout('https://api.allorigins.win/get?url='+encodeURIComponent(u),10000);if(!r.ok)throw new Error(r.status);const j=await r.json();if(!j.contents)throw new Error('empty');return j.contents}},
+  {n:'CorsProxy.io',f:async u=>{const r=await fetchTimeout('https://corsproxy.io/?'+encodeURIComponent(u),10000);if(!r.ok)throw new Error(r.status);return r.text()}}
+];
+async function loadExternal(url,opts){
+  opts=opts||{};setProc(true);
+  try{
+    log('EXTERNAL '+url);
+    for(const p of PROXIES){
+      try{
+        await scramble('PROXY   '+p.n);
+        const text=await p.f(url);
+        if(!text||text.length<20)throw new Error('too short');
+        // route through detour encode/decode as well
+        const b64=toB64(new TextEncoder().encode(text));
+        const dec=await workerDecode(b64);
+        const doc=new DOMParser().parseFromString(dec,'text/html');
+        doc.querySelectorAll('[target]').forEach(e=>e.removeAttribute('target'));
+        doc.querySelectorAll('base').forEach(b=>b.remove());
+        const bs=doc.createElement('base');bs.href=url;(doc.head||doc.documentElement).insertBefore(bs,(doc.head||doc.documentElement).firstChild);
+        const sc=doc.createElement('script');
+        sc.textContent=`document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.href;if(!h||/^javascript:/i.test(h))return;if(a.getAttribute('href').charAt(0)==='#')return;e.preventDefault();window.parent.postMessage({type:'detour-nav',url:h,abs:true},'*')},true);window.open=function(u){if(u)window.parent.postMessage({type:'detour-nav',url:String(u),abs:true},'*');return null};`;
+        (doc.head||doc.documentElement).insertBefore(sc,bs.nextSibling);
+        const bu=URL.createObjectURL(new Blob(['<!DOCTYPE html>\n'+doc.documentElement.outerHTML],{type:'text/html'}));
+        blobUrls.push(bu);$('frame').src=bu;$('empty').style.display='none';
+        cur={kind:'ext',url};if(!opts.fromHistory)history_.push(cur);updBack();
+        log('プロキシ成功: '+p.n,'o');return true;
+      }catch(e){log(p.n+' 失敗: '+e.message,'w')}
+    }
+    log('全プロキシ失敗 → iframe.src 直接フォールバック','w');
+    $('frame').src=url;$('empty').style.display='none';
+    cur={kind:'ext',url};if(!opts.fromHistory)history_.push(cur);updBack();
+    return true;
+  }finally{setProc(false)}
+}
+
+/* ---------- GitHub Pages URL parse + 2-stage fallback ---------- */
+function parsePages(u){
+  let url;try{url=new URL(u.trim())}catch(e){return null}
+  const m=url.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);if(!m)return null;
+  const segs=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  return {user:m[1],segs,trailingSlash:url.pathname.endsWith('/')};
+}
+async function loadPages(u,opts){
+  const p=parsePages(u);
+  if(!p){log('github.io URLではありません: '+u,'e');return false}
+  const branch=$('branch').value.trim()||'main';
+  const {user,segs}=p;
+  if(segs.length===0){ // user site root
+    return loadGithub({user,repo:user+'.github.io',branch},'index.html',opts);
+  }
+  const repo=segs[0];
+  let rest=segs.slice(1).join('/');
+  if(p.trailingSlash||rest===''||!/\.[a-z0-9]+$/i.test(rest))rest=(rest?rest.replace(/\/$/,'')+'/':'')+'index.html';
+  // candidate 1: project site
+  log('候補①: '+user+'/'+repo+' : '+rest);
+  if(segs.length>=1){
+    const ok=await tryQuiet(()=>loadGithub({user,repo,branch},rest,Object.assign({},opts,{noBranchFallback:false})));
+    if(ok)return true;
+  }
+  // candidate 2: user site subfolder
+  let file=segs.join('/');
+  if(p.trailingSlash||!/\.[a-z0-9]+$/i.test(file))file=file.replace(/\/$/,'')+'/index.html';
+  log('候補②: '+user+'.github.io リポジトリ内 '+file,'w');
+  return loadGithub({user,repo:user+'.github.io',branch},file,opts);
+}
+async function tryQuiet(fn){return fn()}
+
+/* ---------- Navigation handling ---------- */
+async function navigate(url,fromBase){
+  url=String(url).trim();
+  if(/^(javascript:|about:|data:|blob:)/i.test(url))return;
+  if(/^https?:\/\//i.test(url)||url.startsWith('//')){
+    if(url.startsWith('//'))url='https:'+url;
+    const gp=parsePages(url);
+    if(gp)return loadPages(url);
+    const m=url.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(?:refs\/heads\/)?([^/]+)\/(.+)$/);
+    if(m)return loadGithub({user:m[1],repo:m[2],branch:m[3]},decodeURIComponent(m[4].split('?')[0]));
+    const g=url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/([^/]+)\/(.+)$/);
+    if(g)return loadGithub({user:g[1],repo:g[2],branch:g[3]},decodeURIComponent(g[4].split('?')[0]));
+    return loadExternal(url);
+  }
+  if(cur&&cur.kind==='gh'){
+    const base=fromBase||cur.path;
+    const np=resolvePath(base,url);
+    return loadGithub(cur.ctx,np);
+  }
+  if(cur&&cur.kind==='ext'){return loadExternal(new URL(url,cur.url).href)}
+}
+addEventListener('message',e=>{
+  if(e.source!==$('frame').contentWindow)return;
+  const d=e.data;if(!d||d.type!=='detour-nav')return;
+  navigate(d.url,d.base);
+});
+async function goBack(){
+  if(history_.length<2)return;
+  history_.pop();const prev=history_[history_.length-1];
+  if(prev.kind==='gh')await loadGithub(prev.ctx,prev.path,{fromHistory:true});
+  else await loadExternal(prev.url,{fromHistory:true});
+  updBack();
+}
+
+/* ---------- UI wiring ---------- */
+$('btnRaw').onclick=()=>{
+  const user=$('user').value.trim(),repo=$('repo').value.trim(),branch=$('branch').value.trim()||'main',file=$('file').value.trim()||'index.html';
+  if(!user||!repo){log('user と repo を入力してください','e');return}
+  history_=[];loadGithub({user,repo,branch},file.replace(/^\//,''));
+};
+$('btnPages').onclick=()=>{
+  const v=$('ghUrl').value.trim();if(!v){log('URLを入力してください','e');return}
+  history_=[];loadPages(v);
+};
+$('ghUrl').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnPages').click()});
+$('btnBack').onclick=$('btnBack2').onclick=goBack;
+function setFull(v){
+  document.body.classList.toggle('is-fullscreen',v);
+  if(!v)document.body.classList.remove('bar-min');
+  $('btnFull').textContent=v?'全画面解除':'全画面';
+}
+$('btnFull').onclick=()=>setFull(!document.body.classList.contains('is-fullscreen'));
+$('btnExit').onclick=()=>setFull(false);
+$('btnMin').onclick=()=>{if(!document.body.classList.contains('is-fullscreen'))setFull(true);document.body.classList.add('bar-min')};
+$('btnExp').onclick=()=>document.body.classList.remove('bar-min');
+addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('is-fullscreen'))setFull(false)});
+log('準備完了。GitHub Pages URL か raw 指定で実行してください。','o');
+scramble('SYSTEM READY');
+
+/* ---------- URLクエリパラメータによる自動起動 ---------- */
+function autoStartFromQuery(){
+  const q=new URLSearchParams(window.location.search);
+  const user=(q.get('user')||'').trim();
+  const repo=(q.get('repo')||'').trim();
+  const file=(q.get('file')||'').trim();
+  const branch=(q.get('branch')||'').trim()||'main';
+  const pages=(q.get('pages')||'').trim();
+  const wantFs=q.get('fullscreen')==='1'||(q.get('fs')||'').toLowerCase()==='true';
+
+  const hasRepo=user&&repo&&file;
+  if(!hasRepo&&!pages)return;
+
+  if(wantFs)setFull(true);
+
+  if(hasRepo){
+    $('user').value=user;
+    $('repo').value=repo;
+    $('branch').value=branch;
+    $('file').value=file;
+    log('クエリ指定を検出: '+user+'/'+repo+'@'+branch+' : '+file,'o');
+    history_=[];
+    loadGithub({user,repo,branch},file.replace(/^\//,''));
+  }else{
+    $('ghUrl').value=pages;
+    log('クエリ指定を検出: pages='+pages,'o');
+    history_=[];
+    loadPages(pages);
+  }
+}
+if(document.readyState==='loading'){
+  document.addEventListener('DOMContentLoaded',autoStartFromQuery);
+}else{
+  autoStartFromQuery();
+}
+</script>
+</body>
+</html>
