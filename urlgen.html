@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset='UTF-8'>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>タイトルメーカー</title>
+<style>
+  /* 全体の背景とレイアウト（先ほどのページと統一） */
+  body {
+    margin: 0;
+    padding: 2rem 1rem;
+    min-height: 100vh;
+    box-sizing: border-box;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: radial-gradient(circle at center, #1a0b2e 0%, #090312 100%);
+    font-family: 'Segoe UI', 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+    color: #fff;
+    position: relative;
+    overflow-x: hidden;
+  }
+
+  /* 背景のサイバー風グリッド線 */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background-image: 
+      linear-gradient(to right, rgba(0, 242, 254, 0.08) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0, 242, 254, 0.08) 1px, transparent 1px);
+    background-size: 40px 40px;
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  /* メインのサイバーカード */
+  .cyber-container {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 650px;
+    padding: 2.5rem 2rem;
+    background: rgba(18, 10, 36, 0.82);
+    backdrop-filter: blur(12px);
+    border-radius: 20px;
+    box-shadow: 
+      0 0 30px rgba(0, 242, 254, 0.25),
+      0 0 60px rgba(255, 0, 127, 0.15),
+      inset 0 0 20px rgba(0, 242, 254, 0.1);
+  }
+
+  /* 外周のネオンボーダーアニメーション */
+  .cyber-container::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 22px;
+    background: linear-gradient(45deg, #00f2fe, #ff007f, #7000ff, #00f2fe);
+    background-size: 300% 300%;
+    z-index: -1;
+    animation: borderGlow 5s linear infinite;
+  }
+
+  /* 上部バッジ */
+  .badge {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: bold;
+    letter-spacing: 0.2em;
+    padding: 0.35rem 1rem;
+    margin-bottom: 1rem;
+    border-radius: 50px;
+    background: rgba(255, 0, 127, 0.15);
+    border: 1px solid #ff007f;
+    color: #ff7eb3;
+    text-shadow: 0 0 8px #ff007f;
+  }
+
+  /* 見出し（h1） */
+  h1 {
+    margin: 0 0 1.8rem 0;
+    font-size: clamp(1.3rem, 4vw, 1.8rem);
+    font-weight: 900;
+    line-height: 1.4;
+    background: linear-gradient(90deg, #ffffff, #00f2fe, #ff7eb3);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 10px rgba(0, 242, 254, 0.5));
+  }
+
+  /* ラベル（p） */
+  p {
+    margin: 0 0 0.4rem 0;
+    font-size: 0.9rem;
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    color: #00f2fe;
+    text-shadow: 0 0 6px rgba(0, 242, 254, 0.6);
+  }
+
+  /* 入力フォーム（input） */
+  input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1.4rem;
+    font-size: 1rem;
+    color: #fff;
+    background: rgba(9, 3, 18, 0.8);
+    border: 1px solid rgba(0, 242, 254, 0.4);
+    border-radius: 10px;
+    outline: none;
+    transition: all 0.3s ease;
+  }
+
+  input:focus {
+    border-color: #00f2fe;
+    box-shadow: 0 0 15px rgba(0, 242, 254, 0.5), inset 0 0 8px rgba(0, 242, 254, 0.2);
+  }
+
+  /* 生成ボタン（button） */
+  button {
+    width: 100%;
+    padding: 1rem;
+    margin-top: 0.5rem;
+    font-size: 1.15rem;
+    font-weight: 900;
+    letter-spacing: 0.15em;
+    color: #fff;
+    background: linear-gradient(90deg, #00f2fe, #7000ff, #ff007f);
+    background-size: 200% auto;
+    border: none;
+    border-radius: 12px;
+    cursor: pointer;
+    box-shadow: 0 0 20px rgba(255, 0, 127, 0.5);
+    transition: all 0.3s ease;
+  }
+
+  button:hover {
+    background-position: right center;
+    transform: translateY(-2px);
+    box-shadow: 0 0 30px rgba(0, 242, 254, 0.8), 0 0 40px rgba(255, 0, 127, 0.6);
+  }
+
+  button:active {
+    transform: translateY(1px);
+  }
+
+  /* プレビュー枠（iframe） */
+  #iframe {
+    display: block;
+    width: 100%;
+    height: 260px;
+    margin-top: 2rem;
+    border: 2px solid rgba(0, 242, 254, 0.5);
+    border-radius: 14px;
+    background: #090312;
+    box-shadow: 0 0 20px rgba(0, 242, 254, 0.2);
+    box-sizing: border-box;
+  }
+
+  /* 生成されたリンク（a#link） */
+  #link {
+    display: block;
+    margin-top: 1.2rem;
+    padding: 0.9rem 1.2rem;
+    text-align: center;
+    font-weight: bold;
+    font-size: 1rem;
+    color: #00f2fe;
+    text-decoration: none;
+    background: rgba(0, 242, 254, 0.1);
+    border: 1px dashed #00f2fe;
+    border-radius: 10px;
+    word-break: break-all;
+    transition: all 0.3s ease;
+  }
+
+  #link:hover {
+    background: rgba(0, 242, 254, 0.25);
+    box-shadow: 0 0 15px rgba(0, 242, 254, 0.5);
+    color: #fff;
+  }
+
+  @keyframes borderGlow {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="cyber-container">
+  <div class="badge">URL GENERATOR</div>
+  <h1>派手なタイトルページを開くURLを発行します</h1>
+
+  <p>タイトル</p>
+  <input id="title" placeholder="タブに表示されるタイトルを入力...">
+
+  <p>内容</p>
+  <input id="content" placeholder="画面に大きく表示する文字を入力..."><br>
+
+  <button onclick="gen();">生成</button>
+
+  <iframe id="iframe"></iframe>
+  <a id="link" target="_blank">???</a>
+</div>
+
+<script>
+function gen() {
+  const title = document.getElementById("title").value;
+  const content = document.getElementById("content").value;
+  const link = document.getElementById("link");
+  const iframe = document.getElementById("iframe");
+  const url = "https://renkahub.github.io/title.html?p=" + title + "&t=" + content;
+  link.href = url;
+  iframe.src = url;
+  link.textContent = url;
+}
+</script>
+
+</body>
+</html>
